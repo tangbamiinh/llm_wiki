@@ -14,6 +14,7 @@ use std::sync::{
 use std::time::Duration;
 
 use serde::Serialize;
+#[cfg(feature = "desktop")]
 use tauri::{AppHandle, Emitter, State};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
@@ -69,7 +70,7 @@ fn suppress_windows_console(_cmd: &mut Command) {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn codex_cli_detect() -> Result<DetectResult, String> {
     let path = match find_codex_command().await {
         Ok(p) => p,
@@ -132,7 +133,8 @@ pub async fn codex_cli_detect() -> Result<DetectResult, String> {
     }
 }
 
-#[tauri::command]
+#[cfg(feature = "desktop")]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn codex_cli_spawn(
     app: AppHandle,
     state: State<'_, CodexCliState>,
@@ -348,7 +350,8 @@ async fn resolve_codex_working_directory(value: Option<String>) -> Result<PathBu
         .map_err(|e| format!("Failed to canonicalize Codex CLI working directory {raw}: {e}"))
 }
 
-#[tauri::command]
+#[cfg(feature = "desktop")]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn codex_cli_kill(
     state: State<'_, CodexCliState>,
     stream_id: String,

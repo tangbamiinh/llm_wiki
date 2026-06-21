@@ -53,7 +53,7 @@ fn is_absolute_path_cross_platform(path: &str) -> bool {
     path.starts_with(r"\\") || path.starts_with("//")
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn read_file(path: String, extract_images: Option<bool>) -> Result<String, String> {
     // `spawn_blocking` is REQUIRED, not a perf nicety. The body does
     // synchronous PDF/Office text extraction (pdfium FFI, calamine,
@@ -64,7 +64,7 @@ pub async fn read_file(path: String, extract_images: Option<bool>) -> Result<Str
     // UI, which is what motivated the async conversion in the first
     // place). `spawn_blocking` moves the work to tokio's blocking
     // pool where blocking-for-seconds is the contract.
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("read_file", || {
             let p = Path::new(&path);
             let ext = p
@@ -113,15 +113,14 @@ pub async fn read_file(path: String, extract_images: Option<bool>) -> Result<Str
             }
         })
     })
-    .await
-    .map_err(|e| format!("read_file blocking task join error: {e}"))?
+    .await?
 }
 
 /// Pre-process a file and cache the extracted text.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn preprocess_file(path: String) -> Result<String, String> {
     // See `read_file` above for why `spawn_blocking` is required.
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("preprocess_file", || {
             let p = Path::new(&path);
             let ext = p
@@ -140,8 +139,7 @@ pub async fn preprocess_file(path: String) -> Result<String, String> {
             Ok(text)
         })
     })
-    .await
-    .map_err(|e| format!("preprocess_file blocking task join error: {e}"))?
+    .await?
 }
 
 fn cache_path_for(original: &Path) -> std::path::PathBuf {
@@ -968,9 +966,9 @@ fn extract_odf_text(archive: &mut zip::ZipArchive<fs::File>) -> Result<String, S
     }
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn write_file(path: String, contents: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("write_file", || {
             require_absolute_path("write_file", &path)?;
             let p = Path::new(&path);
@@ -985,15 +983,14 @@ pub async fn write_file(path: String, contents: String) -> Result<(), String> {
             Ok(())
         })
     })
-    .await
-    .map_err(|e| format!("write_file blocking task join error: {e}"))?
+    .await?
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn write_file_base64(path: String, base64: String) -> Result<(), String> {
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("write_file_base64", || {
             require_absolute_path("write_file_base64", &path)?;
             let bytes = B64
@@ -1011,13 +1008,12 @@ pub async fn write_file_base64(path: String, base64: String) -> Result<(), Strin
             Ok(())
         })
     })
-    .await
-    .map_err(|e| format!("write_file_base64 blocking task join error: {e}"))?
+    .await?
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn write_file_atomic(path: String, contents: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("write_file_atomic", || {
             require_absolute_path("write_file_atomic", &path)?;
             let p = Path::new(&path);
@@ -1056,13 +1052,12 @@ pub async fn write_file_atomic(path: String, contents: String) -> Result<(), Str
             Ok(())
         })
     })
-    .await
-    .map_err(|e| format!("write_file_atomic blocking task join error: {e}"))?
+    .await?
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn list_directory(path: String) -> Result<Vec<FileNode>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("list_directory", || {
             let p = Path::new(&path);
             if !p.exists() {
@@ -1075,8 +1070,7 @@ pub async fn list_directory(path: String) -> Result<Vec<FileNode>, String> {
             Ok(nodes)
         })
     })
-    .await
-    .map_err(|e| format!("list_directory blocking task join error: {e}"))?
+    .await?
 }
 
 fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode>, String> {
@@ -1142,9 +1136,9 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
     Ok(nodes)
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn copy_file(source: String, destination: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("copy_file", || {
             let dest = Path::new(&destination);
             if let Some(parent) = dest.parent() {
@@ -1158,15 +1152,14 @@ pub async fn copy_file(source: String, destination: String) -> Result<(), String
             Ok(())
         })
     })
-    .await
-    .map_err(|e| format!("copy_file blocking task join error: {e}"))?
+    .await?
 }
 
 /// Recursively copy a directory, preserving structure.
 /// Returns list of copied file paths (destination paths).
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn copy_directory(source: String, destination: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("copy_directory", || {
             let src = Path::new(&source);
             let dest = Path::new(&destination);
@@ -1215,13 +1208,12 @@ pub async fn copy_directory(source: String, destination: String) -> Result<Vec<S
             Ok(copied_files)
         })
     })
-    .await
-    .map_err(|e| format!("copy_directory blocking task join error: {e}"))?
+    .await?
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn delete_file(path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("delete_file", || {
             let p = Path::new(&path);
             file_sync::mark_app_write_path(p);
@@ -1236,8 +1228,7 @@ pub async fn delete_file(path: String) -> Result<(), String> {
             Ok(())
         })
     })
-    .await
-    .map_err(|e| format!("delete_file blocking task join error: {e}"))?
+    .await?
 }
 
 fn remove_path_with_retry(path: &str, is_dir: bool) -> Result<(), std::io::Error> {
@@ -1275,12 +1266,12 @@ fn is_windows_transient_delete_error(err: &std::io::Error) -> bool {
 
 /// Find wiki pages that reference a given source file name.
 /// Scans all .md files under wiki/ for the source filename in frontmatter or content.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn find_related_wiki_pages(
     project_path: String,
     source_name: String,
 ) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("find_related_wiki_pages", || {
             let wiki_dir = Path::new(&project_path).join("wiki");
             if !wiki_dir.is_dir() {
@@ -1292,8 +1283,7 @@ pub async fn find_related_wiki_pages(
             Ok(related)
         })
     })
-    .await
-    .map_err(|e| format!("find_related_wiki_pages blocking task join error: {e}"))?
+    .await?
 }
 
 fn collect_related_pages(
@@ -1420,17 +1410,16 @@ fn collect_related_pages(
     Ok(())
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn create_directory(path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("create_directory", || {
             require_absolute_path("create_directory", &path)?;
             fs::create_dir_all(&path)
                 .map_err(|e| format!("Failed to create directory '{}': {}", path, e))
         })
     })
-    .await
-    .map_err(|e| format!("create_directory blocking task join error: {e}"))?
+    .await?
 }
 
 /// Read any file as base64 + a guessed mime type. Used by the
@@ -1452,10 +1441,10 @@ pub struct FileBase64 {
     pub mime_type: String,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn read_file_as_base64(path: String) -> Result<FileBase64, String> {
     use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("read_file_as_base64", || {
             let bytes = fs::read(&path).map_err(|e| format!("Failed to read '{}': {}", path, e))?;
             let p = Path::new(&path);
@@ -1481,31 +1470,29 @@ pub async fn read_file_as_base64(path: String) -> Result<FileBase64, String> {
             })
         })
     })
-    .await
-    .map_err(|e| format!("read_file_as_base64 blocking task join error: {e}"))?
+    .await?
 }
 
 /// Cheap existence check without reading or classifying the file.
 /// Returns true iff `path` refers to something on disk right now.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn file_exists(path: String) -> Result<bool, String> {
     // `Path::exists()` does a `stat(2)` syscall — fast on a hot
     // cache, but a blocking syscall nonetheless. Wrapping it keeps
     // the rule "no sync IO on tokio worker threads" uniform across
     // every fs command rather than carving out an exception that's
     // easy to violate later.
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("file_exists", || Ok(Path::new(&path).exists()))
     })
-    .await
-    .map_err(|e| format!("file_exists blocking task join error: {e}"))?
+    .await?
 }
 
 /// Get the last modified timestamp of a file in milliseconds since Unix epoch.
 /// Returns 0 if the file doesn't exist or metadata can't be read.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn get_file_modified_time(path: String) -> Result<u64, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("get_file_modified_time", || {
             let metadata = fs::metadata(&path)
                 .map_err(|e| format!("Failed to get metadata for '{}': {}", path, e))?;
@@ -1518,28 +1505,26 @@ pub async fn get_file_modified_time(path: String) -> Result<u64, String> {
             Ok(duration.as_millis() as u64)
         })
     })
-    .await
-    .map_err(|e| format!("get_file_modified_time blocking task join error: {e}"))?
+    .await?
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn get_file_size(path: String) -> Result<u64, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("get_file_size", || {
             let metadata = fs::metadata(&path)
                 .map_err(|e| format!("Failed to get metadata for '{}': {}", path, e))?;
             Ok(metadata.len())
         })
     })
-    .await
-    .map_err(|e| format!("get_file_size blocking task join error: {e}"))?
+    .await?
 }
 
 /// Compute MD5 hash of a file. Returns the hex-encoded hash string.
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn get_file_md5(path: String) -> Result<String, String> {
     use md5::{Digest, Md5};
-    tauri::async_runtime::spawn_blocking(move || {
+    crate::async_runtime::block(move || {
         run_guarded("get_file_md5", || {
             let mut file = fs::File::open(&path)
                 .map_err(|e| format!("Failed to open file '{}': {}", path, e))?;
@@ -1558,8 +1543,7 @@ pub async fn get_file_md5(path: String) -> Result<String, String> {
             Ok(format!("{:x}", result))
         })
     })
-    .await
-    .map_err(|e| format!("get_file_md5 blocking task join error: {e}"))?
+    .await?
 }
 
 #[cfg(test)]

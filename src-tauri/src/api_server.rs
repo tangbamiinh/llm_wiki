@@ -9,7 +9,52 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+#[cfg(feature = "desktop")]
 use tauri::{AppHandle, Manager};
+
+#[cfg(feature = "desktop")]
+#[derive(Clone)]
+pub struct ServerAppHandle {
+    inner: AppHandle,
+}
+
+#[cfg(feature = "desktop")]
+impl ServerAppHandle {
+    pub fn new(inner: AppHandle) -> Self {
+        Self { inner }
+    }
+    pub fn inner(&self) -> &AppHandle {
+        &self.inner
+    }
+    pub fn app_state_path(&self) -> std::path::PathBuf {
+        self.inner
+            .path()
+            .app_data_dir()
+            .ok()
+            .and_then(|d| d.join("app-state.json").canonicalize().ok())
+            .unwrap_or_else(|| std::path::PathBuf::from(".llm-wiki/app-state.json"))
+    }
+}
+
+#[cfg(not(feature = "desktop"))]
+#[derive(Clone)]
+pub struct ServerAppHandle {
+    pub config_path: Option<std::path::PathBuf>,
+}
+
+#[cfg(not(feature = "desktop"))]
+impl ServerAppHandle {
+    pub fn new(config_path: Option<std::path::PathBuf>) -> Self {
+        Self { config_path }
+    }
+    pub fn app_state_path(&self) -> std::path::PathBuf {
+        if let Some(ref base) = self.config_path {
+            base.join(".llm-wiki/app-state.json")
+        } else {
+            std::path::PathBuf::from(".llm-wiki/app-state.json")
+        }
+    }
+}
 use tiny_http::{Header, Method, Response, Server, StatusCode};
 use walkdir::WalkDir;
 
@@ -60,7 +105,7 @@ pub fn invalidate_config_cache() {
     }
 }
 
-pub fn start_api_server(app: AppHandle) {
+pub fn start_api_server(app: ServerAppHandle) {
     thread::spawn(move || loop {
         API_STATUS.store(0, Ordering::Relaxed);
         let server = match bind_server_with_retry() {
@@ -90,7 +135,7 @@ pub fn start_api_server(app: AppHandle) {
             thread::spawn(move || {
                 let _slot = slot;
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    process_request(app, request);
+                    process_request(&app, request);
                 }));
                 if let Err(payload) = result {
                     eprintln!("[API Server] request handler panicked: {payload:?}");
@@ -147,7 +192,7 @@ fn try_acquire_request_slot() -> Option<RequestSlot> {
     }
 }
 
-fn process_request(app: AppHandle, mut request: tiny_http::Request) {
+fn process_request(app: &ServerAppHandle, mut request: tiny_http::Request) {
     let method = request.method().clone();
     let url = request.url().to_string();
     if method == Method::Options {
@@ -201,7 +246,7 @@ fn err(status: u16, message: impl Into<String>) -> ApiResponse {
 }
 
 fn handle_request(
-    app: &AppHandle,
+    app: &ServerAppHandle,
     method: &Method,
     url: &str,
     body: &str,
@@ -378,7 +423,7 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn is_authorized(app: &AppHandle, query: &str, headers: &[(String, String)]) -> bool {
+fn is_authorized(app: &ServerAppHandle, query: &str, headers: &[(String, String)]) -> bool {
     if !api_auth_required(app) {
         return true;
     }
@@ -407,7 +452,7 @@ fn is_authorized(app: &AppHandle, query: &str, headers: &[(String, String)]) -> 
     })
 }
 
-fn api_token(app: &AppHandle) -> Option<String> {
+fn api_token(app: &ServerAppHandle) -> Option<String> {
     if let Ok(token) = std::env::var("LLM_WIKI_API_TOKEN") {
         let trimmed = token.trim();
         if !trimmed.is_empty() {
@@ -423,7 +468,7 @@ fn api_token(app: &AppHandle) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn api_token_source(app: &AppHandle) -> &'static str {
+fn api_token_source(app: &ServerAppHandle) -> &'static str {
     if let Ok(token) = std::env::var("LLM_WIKI_API_TOKEN") {
         if !token.trim().is_empty() {
             return "env";
@@ -445,11 +490,11 @@ fn api_token_source(app: &AppHandle) -> &'static str {
     "none"
 }
 
-fn api_auth_required(app: &AppHandle) -> bool {
+fn api_auth_required(app: &ServerAppHandle) -> bool {
     !api_allow_unauthenticated(app)
 }
 
-fn api_allow_unauthenticated(app: &AppHandle) -> bool {
+fn api_allow_unauthenticated(app: &ServerAppHandle) -> bool {
     let Some(parsed) = load_app_state(app) else {
         return false;
     };
@@ -467,7 +512,7 @@ fn api_allow_unauthenticated(app: &AppHandle) -> bool {
 /// after the kill-switch was introduced. New users still land in
 /// "enabled + no token = 401" which is fail-closed by virtue of the
 /// missing token, not the enable flag.
-fn api_enabled(app: &AppHandle) -> bool {
+fn api_enabled(app: &ServerAppHandle) -> bool {
     let Some(parsed) = load_app_state(app) else {
         return true;
     };
@@ -478,7 +523,7 @@ fn api_enabled(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
-fn api_mcp_enabled(app: &AppHandle) -> bool {
+fn api_mcp_enabled(app: &ServerAppHandle) -> bool {
     let Some(parsed) = load_app_state(app) else {
         return false;
     };
@@ -500,7 +545,7 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
     diff == 0
 }
 
-fn load_app_state(app: &AppHandle) -> Option<Value> {
+fn load_app_state(app: &ServerAppHandle) -> Option<Value> {
     let now = Instant::now();
     let lock = APP_STATE_CACHE.get_or_init(|| Mutex::new(None));
     let mut previous = None;
@@ -513,7 +558,7 @@ fn load_app_state(app: &AppHandle) -> Option<Value> {
         }
     }
 
-    let path = app.path().app_data_dir().ok()?.join("app-state.json");
+    let path = app.app_state_path();
     let loaded = fs::read_to_string(path)
         .ok()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
@@ -536,7 +581,7 @@ struct ProjectEntry {
     current: bool,
 }
 
-fn handle_projects(app: &AppHandle) -> ApiResponse {
+fn handle_projects(app: &ServerAppHandle) -> ApiResponse {
     let projects = load_projects(app);
     let current_project = projects.iter().find(|project| project.current).cloned();
     ok(json!({
@@ -546,7 +591,7 @@ fn handle_projects(app: &AppHandle) -> ApiResponse {
     }))
 }
 
-fn load_projects(app: &AppHandle) -> Vec<ProjectEntry> {
+fn load_projects(app: &ServerAppHandle) -> Vec<ProjectEntry> {
     let current = normalize_path(&clip_server::current_project_path());
     let mut by_path: BTreeMap<String, ProjectEntry> = BTreeMap::new();
 
@@ -627,7 +672,7 @@ fn load_projects(app: &AppHandle) -> Vec<ProjectEntry> {
     by_path.into_values().collect()
 }
 
-fn resolve_project(app: &AppHandle, project_id: &str) -> Result<ProjectEntry, String> {
+fn resolve_project(app: &ServerAppHandle, project_id: &str) -> Result<ProjectEntry, String> {
     let project_id = percent_decode(project_id);
     let wants_current = project_id.eq_ignore_ascii_case("current");
     load_projects(app)
@@ -671,7 +716,7 @@ fn normalize_path(path: &str) -> String {
     path.replace('\\', "/").trim_end_matches('/').to_string()
 }
 
-fn handle_files(app: &AppHandle, project_id: &str, query: &str) -> ApiResponse {
+fn handle_files(app: &ServerAppHandle, project_id: &str, query: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
@@ -722,7 +767,7 @@ fn handle_files(app: &AppHandle, project_id: &str, query: &str) -> ApiResponse {
     }
 }
 
-fn handle_file_content(app: &AppHandle, project_id: &str, query: &str) -> ApiResponse {
+fn handle_file_content(app: &ServerAppHandle, project_id: &str, query: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
@@ -1121,7 +1166,7 @@ fn copy_review_options(item: &Value, out: &mut Map<String, Value>) {
     out.insert("options".to_string(), Value::Array(options));
 }
 
-fn handle_reviews(app: &AppHandle, project_id: &str, query: &str) -> ApiResponse {
+fn handle_reviews(app: &ServerAppHandle, project_id: &str, query: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
@@ -1151,7 +1196,7 @@ struct SearchRequest {
     query_embedding: Option<Vec<f32>>,
 }
 
-fn handle_search(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
+fn handle_search(app: &ServerAppHandle, project_id: &str, body: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
@@ -1166,7 +1211,7 @@ fn handle_search(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
     let top_k = req.top_k.unwrap_or(10).clamp(1, MAX_SEARCH_RESULTS);
     let query = req.query;
     let query_embedding =
-        match tauri::async_runtime::block_on(commands::search::resolve_query_embedding(
+        match crate::async_runtime::block_on(commands::search::resolve_query_embedding(
             &query,
             req.query_embedding,
             load_embedding_config(app),
@@ -1174,7 +1219,7 @@ fn handle_search(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
             Ok(embedding) => embedding,
             Err(e) => return err(400, e),
         };
-    match tauri::async_runtime::block_on(commands::search::search_project_inner(
+    match crate::async_runtime::block_on(commands::search::search_project_inner(
         project.path.clone(),
         query,
         top_k,
@@ -1194,7 +1239,7 @@ fn handle_search(app: &AppHandle, project_id: &str, body: &str) -> ApiResponse {
     }
 }
 
-fn load_embedding_config(app: &AppHandle) -> Option<commands::search::SearchEmbeddingConfig> {
+fn load_embedding_config(app: &ServerAppHandle) -> Option<commands::search::SearchEmbeddingConfig> {
     let parsed = load_app_state(app)?;
     let value = parsed.get("embeddingConfig")?.clone();
     serde_json::from_value::<commands::search::SearchEmbeddingConfig>(value).ok()
@@ -1218,7 +1263,7 @@ struct ApiGraphEdge {
     weight: f64,
 }
 
-fn handle_graph(app: &AppHandle, project_id: &str, query: &str) -> ApiResponse {
+fn handle_graph(app: &ServerAppHandle, project_id: &str, query: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
@@ -1366,7 +1411,8 @@ fn resolve_link(raw: &str, ids: &BTreeSet<String>) -> Option<String> {
         .cloned()
 }
 
-fn handle_rescan(app: &AppHandle, project_id: &str) -> ApiResponse {
+#[cfg(feature = "desktop")]
+fn handle_rescan(app: &ServerAppHandle, project_id: &str) -> ApiResponse {
     let project = match resolve_project(app, project_id) {
         Ok(project) => project,
         Err(e) => return err(404, e),
@@ -1383,8 +1429,14 @@ fn handle_rescan(app: &AppHandle, project_id: &str) -> ApiResponse {
     }
 }
 
+#[cfg(not(feature = "desktop"))]
+fn handle_rescan(_app: &ServerAppHandle, _project_id: &str) -> ApiResponse {
+    err(501, "File watching not supported in headless mode")
+}
+
+
 fn load_source_watch_config(
-    app: &AppHandle,
+    app: &ServerAppHandle,
     project_id: &str,
 ) -> Option<commands::file_sync::SourceWatchConfig> {
     let parsed = load_app_state(app)?;

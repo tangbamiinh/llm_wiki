@@ -70,7 +70,7 @@ pub struct SearchEmbeddingConfig {
     pub extra_headers: Option<BTreeMap<String, String>>,
 }
 
-#[tauri::command]
+#[cfg_attr(feature = "desktop", tauri::command)]
 pub async fn search_project(
     project_path: String,
     query: String,

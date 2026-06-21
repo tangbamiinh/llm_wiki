@@ -40,6 +40,18 @@ pub fn all_projects() -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+pub fn set_current_project(path: &str) -> Result<(), String> {
+    let mut guard = CURRENT_PROJECT.lock().map_err(|e| format!("Lock error: {e}"))?;
+    *guard = path.to_string();
+    Ok(())
+}
+
+pub fn add_pending_clip(project_path: &str, file_path: &str) {
+    if let Ok(mut pending) = PENDING_CLIPS.lock() {
+        pending.push((project_path.to_string(), file_path.to_string()));
+    }
+}
+
 pub fn start_clip_server() {
     thread::spawn(|| {
         let mut restart_count: u32 = 0;
