@@ -565,6 +565,14 @@ fn api_auth_required(app: &ServerAppHandle) -> bool {
 }
 
 fn api_allow_unauthenticated(app: &ServerAppHandle) -> bool {
+    // Env var override (most permissive — for headless/container deployments)
+    if std::env::var("LLM_WIKI_ALLOW_ANON")
+        .ok()
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
     let Some(parsed) = load_app_state(app) else {
         return false;
     };
