@@ -297,23 +297,93 @@ fn handle_request(
         .collect();
 
     match (method, parts.as_slice()) {
+        // ══ Project endpoints ══════════════════════════════════════════
         (&Method::Get, ["projects"]) => handle_projects(app),
+        (&Method::Post, ["projects", "create"]) => handle_create_project(app, body),
+        (&Method::Post, ["projects", "open"]) => handle_open_project(app, body),
+        
+        // ══ File tree/listing ═════════════════════════════════════════
         (&Method::Get, ["projects", project_id, "files"]) => handle_files(app, project_id, query),
+        (&Method::Get, ["projects", project_id, "directories"]) => handle_directories(app, project_id, query),
+        
+        // ══ File read/write ═══════════════════════════════════════════
         (&Method::Get, ["projects", project_id, "files", "content"]) => {
             handle_file_content(app, project_id, query)
         }
+        (&Method::Put, ["projects", project_id, "files", "content"]) => {
+            handle_file_write(app, project_id, body)
+        }
+        (&Method::Delete, ["projects", project_id, "files", "content"]) => {
+            handle_file_delete(app, project_id, body)
+        }
+        
+        // ══ Reviews/graph ═════════════════════════════════════════════
         (&Method::Get, ["projects", project_id, "reviews"]) => {
             handle_reviews(app, project_id, query)
         }
-        (&Method::Post, ["projects", project_id, "search"]) => handle_search(app, project_id, body),
         (&Method::Get, ["projects", project_id, "graph"]) => handle_graph(app, project_id, query),
+        
+        // ══ Search ════════════════════════════════════════════════════
+        (&Method::Post, ["projects", project_id, "search"]) => handle_search(app, project_id, body),
+        
+        // ══ Vector store ══════════════════════════════════════════════
+        (&Method::Post, ["projects", project_id, "vectors", "upsert"]) => {
+            handle_vector_upsert(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "vectors", "upsert-chunks"]) => {
+            handle_vector_upsert_chunks(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "vectors", "search"]) => {
+            handle_vector_search(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "vectors", "search-chunks"]) => {
+            handle_vector_search_chunks(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "vectors", "delete"]) => {
+            handle_vector_delete(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "vectors", "delete-page"]) => {
+            handle_vector_delete_page(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "vectors", "count"]) => {
+            handle_vector_count(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "vectors", "count-chunks"]) => {
+            handle_vector_count_chunks(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "vectors", "clear-chunks"]) => {
+            handle_vector_clear_chunks(app, project_id, body)
+        }
+        (&Method::Post, ["projects", project_id, "vectors", "optimize-chunks"]) => {
+            handle_vector_optimize_chunks(app, project_id, body)
+        }
+        
+        // ══ File rescan ═══════════════════════════════════════════════
         (&Method::Post, ["projects", project_id, "sources", "rescan"]) => {
             handle_rescan(app, project_id)
         }
+        
+        // ══ File watcher (desktop only) ═══════════════════════════════
+        #[cfg(feature = "desktop")]
+        (&Method::Post, ["projects", project_id, "files", "watcher", "start"]) => {
+            handle_start_watcher(app, project_id)
+        }
+        #[cfg(feature = "desktop")]
+        (&Method::Post, ["projects", project_id, "files", "watcher", "stop"]) => {
+            handle_stop_watcher(app, project_id)
+        }
+        
+        // ══ Generic command dispatcher (catch-all) ════════════════════
+        (&Method::Post, ["projects", project_id, "command"]) => {
+            handle_generic_command(app, project_id, body)
+        }
+        
+        // ══ Chat (not yet implemented) ════════════════════════════════
         (&Method::Post, ["projects", project_id, "chat"]) => {
             let _ = project_id;
-            err(501, "Chat API is not implemented in the local Rust API server yet. The existing chat/RAG pipeline currently lives in the WebView; expose it after moving the shared chat pipeline behind a backend command.")
+            err(501, "Chat API is not implemented in the local Rust API server yet.")
         }
+        
         _ => err(404, "Not found"),
     }
 }
@@ -671,6 +741,418 @@ fn load_projects(app: &ServerAppHandle) -> Vec<ProjectEntry> {
 
     by_path.into_values().collect()
 }
+
+
+
+
+fn handle_create_project(_app: &ServerAppHandle, body: &str) -> ApiResponse {
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON: {e}")),
+    };
+    let name = parsed.get("name").and_then(Value::as_str).unwrap_or("unnamed").to_string();
+    let path = parsed.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+    if path.is_empty() {
+        return err(400, "path is required");
+    }
+    match crate::commands::project::create_project(name, path) {
+        Ok(result) => ok(json!({ "ok": true, "result": result })),
+        Err(e) => err(500, e),
+    }
+}
+
+fn handle_open_project(_app: &ServerAppHandle, body: &str) -> ApiResponse {
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON: {e}")),
+    };
+    let path = parsed.get("path").and_then(Value::as_str).unwrap_or("").to_string();
+    if path.is_empty() {
+        return err(400, "path is required");
+    }
+    match crate::commands::project::open_project(path) {
+        Ok(result) => ok(json!({ "ok": true, "result": result })),
+        Err(e) => err(500, e),
+    }
+}
+
+
+fn handle_file_write(app: &ServerAppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON: {e}")),
+    };
+    let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+    let contents = parsed.get("contents").and_then(Value::as_str).unwrap_or("");
+    let full_path = Path::new(&project.path).join(path).to_string_lossy().to_string();
+    match crate::async_runtime::block_on(crate::commands::fs::write_file(full_path, contents.to_string())) {
+        Ok(()) => ok(json!({ "ok": true })),
+        Err(e) => err(500, e),
+    }
+}
+
+fn handle_file_delete(app: &ServerAppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON: {e}")),
+    };
+    let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+    let full_path = Path::new(&project.path).join(path).to_string_lossy().to_string();
+    match crate::async_runtime::block_on(crate::commands::fs::delete_file(full_path)) {
+        Ok(()) => ok(json!({ "ok": true })),
+        Err(e) => err(500, e),
+    }
+}
+
+fn handle_directories(app: &ServerAppHandle, project_id: &str, query: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let params = parse_query(query);
+    let path = params.get("path").map(|s| s.as_str()).unwrap_or("");
+    let full_path = if path.is_empty() {
+        PathBuf::from(&project.path)
+    } else {
+        Path::new(&project.path).join(path)
+    };
+    let mut dirs = Vec::new();
+    if let Ok(entries) = full_path.read_dir() {
+        for entry in entries.filter_map(|e| e.ok()) {
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                if let Some(name) = entry.file_name().to_str() {
+                    dirs.push(json!({
+                        "name": name,
+                        "path": entry.path().to_string_lossy().to_string(),
+                    }));
+                }
+            }
+        }
+    }
+    ok(json!({ "ok": true, "directories": dirs }))
+}
+
+
+fn handle_vector_upsert(app: &ServerAppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON: {e}")),
+    };
+    let page_id = match parsed.get("page_id").and_then(Value::as_str).map(|s| s.to_string()) { Some(v) => v, None => unreachable!() };
+    let embedding = match parsed.get("embedding").and_then(Value::as_array).map(|arr| arr.iter().filter_map(|v| v.as_f64().map(|f| f as f32)).collect::<Vec<_>>()) { Some(v) => v, None => unreachable!() };
+
+    let _ = match crate::async_runtime::block_on(crate::commands::vectorstore::vector_upsert(
+        project.path.clone(), page_id, embedding
+    )) {
+        Ok(()) => ok(json!({ "ok": true })),
+        Err(e) => err(500, e),
+    };
+    ok(json!({ "ok": true }))
+}
+
+fn handle_vector_upsert_chunks(app: &ServerAppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON: {e}")),
+    };
+    let page_id = match parsed.get("page_id").and_then(Value::as_str).map(|s| s.to_string()) { Some(v) => v, None => unreachable!() };
+    let chunks = match parsed.get("chunks").and_then(Value::as_array).map(|arr| {
+        arr.iter().filter_map(|c| {
+            let obj = c.as_object()?;
+            let chunk_index = obj.get("chunk_index").and_then(|v| v.as_u64())? as u32;
+            let chunk_text = obj.get("chunk_text").and_then(|v| v.as_str())?.to_string();
+            let heading_path = obj.get("heading_path").and_then(|v| v.as_str())?.to_string();
+            let embedding = obj.get("embedding").and_then(|v| v.as_array())?
+                .iter().filter_map(|e| e.as_f64().map(|f| f as f32)).collect::<Vec<_>>();
+            if embedding.is_empty() { None } else {
+                Some(crate::commands::vectorstore::ChunkUpsertInput {
+                    chunk_index, chunk_text, heading_path, embedding,
+                })
+            }
+        }).collect::<Vec<_>>()
+    }) { Some(v) => v, None => unreachable!() };
+
+    let _ = match crate::async_runtime::block_on(crate::commands::vectorstore::vector_upsert_chunks(
+        project.path.clone(), page_id, chunks
+    )) {
+        Ok(()) => ok(json!({ "ok": true })),
+        Err(e) => err(500, e),
+    };
+    ok(json!({ "ok": true }))
+}
+
+fn handle_vector_search(app: &ServerAppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON: {e}")),
+    };
+    let embedding = match parsed.get("query_embedding").and_then(Value::as_array).map(|arr| arr.iter().filter_map(|v| v.as_f64().map(|f| f as f32)).collect::<Vec<_>>()) { Some(v) => v, None => unreachable!() };
+
+    let limit = parsed.get("limit").and_then(Value::as_u64).unwrap_or(5) as usize;
+    let results = match crate::async_runtime::block_on(crate::commands::vectorstore::vector_search(
+        project.path.clone(), embedding, limit
+    )) {
+        Ok(r) => r,
+        Err(e) => return err(500, e),
+    };
+    ok(json!({ "ok": true, "results": results }))
+}
+
+fn handle_vector_search_chunks(app: &ServerAppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON: {e}")),
+    };
+    let embedding = match parsed.get("query_embedding").and_then(Value::as_array).map(|arr| arr.iter().filter_map(|v| v.as_f64().map(|f| f as f32)).collect::<Vec<_>>()) { Some(v) => v, None => unreachable!() };
+
+    let limit = parsed.get("limit").and_then(Value::as_u64).unwrap_or(5) as usize;
+    let results = match crate::async_runtime::block_on(crate::commands::vectorstore::vector_search_chunks(
+        project.path.clone(), embedding, limit
+    )) {
+        Ok(r) => r,
+        Err(e) => return err(500, e),
+    };
+    ok(json!({ "ok": true, "results": results }))
+}
+
+fn handle_vector_delete(app: &ServerAppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON: {e}")),
+    };
+    let page_id = match parsed.get("page_id").and_then(Value::as_str).map(|s| s.to_string()) { Some(v) => v, None => unreachable!() };
+    let _ = match crate::async_runtime::block_on(crate::commands::vectorstore::vector_delete(
+        project.path.clone(), page_id
+    )) {
+        Ok(()) => ok(json!({ "ok": true })),
+        Err(e) => err(500, e),
+    };
+    ok(json!({ "ok": true }))
+}
+
+fn handle_vector_delete_page(app: &ServerAppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON: {e}")),
+    };
+    let page_id = match parsed.get("page_id").and_then(Value::as_str).map(|s| s.to_string()) { Some(v) => v, None => unreachable!() };
+    let _ = match crate::async_runtime::block_on(crate::commands::vectorstore::vector_delete_page(
+        project.path.clone(), page_id
+    )) {
+        Ok(()) => ok(json!({ "ok": true })),
+        Err(e) => err(500, e),
+    };
+    ok(json!({ "ok": true }))
+}
+
+fn handle_vector_count(app: &ServerAppHandle, project_id: &str, _body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let count = match crate::async_runtime::block_on(crate::commands::vectorstore::vector_count(
+        project.path.clone()
+    )) {
+        Ok(c) => c,
+        Err(e) => return err(500, e),
+    };
+    ok(json!({ "ok": true, "count": count }))
+}
+
+fn handle_vector_count_chunks(app: &ServerAppHandle, project_id: &str, _body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let count = match crate::async_runtime::block_on(crate::commands::vectorstore::vector_count_chunks(
+        project.path.clone()
+    )) {
+        Ok(c) => c,
+        Err(e) => return err(500, e),
+    };
+    ok(json!({ "ok": true, "count": count }))
+}
+
+fn handle_vector_clear_chunks(app: &ServerAppHandle, project_id: &str, _body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let _ = match crate::async_runtime::block_on(crate::commands::vectorstore::vector_clear_chunks(
+        project.path.clone()
+    )) {
+        Ok(()) => ok(json!({ "ok": true })),
+        Err(e) => err(500, e),
+    };
+    ok(json!({ "ok": true }))
+}
+
+fn handle_vector_optimize_chunks(app: &ServerAppHandle, project_id: &str, _body: &str) -> ApiResponse {
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let _ = match crate::async_runtime::block_on(crate::commands::vectorstore::vector_optimize_chunks(
+        project.path.clone()
+    )) {
+        Ok(()) => ok(json!({ "ok": true })),
+        Err(e) => err(500, e),
+    };
+    ok(json!({ "ok": true }))
+}
+
+
+fn handle_generic_command(app: &ServerAppHandle, project_id: &str, body: &str) -> ApiResponse {
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(e) => return err(400, format!("Invalid JSON: {e}")),
+    };
+    let command = match parsed.get("command").and_then(Value::as_str) {
+        Some(v) => v,
+        None => return err(400, "Missing 'command' field"),
+    };
+    let project = match resolve_project(app, project_id) {
+        Ok(p) => p,
+        Err(e) => return err(404, e),
+    };
+    let proj_path = project.path.clone();
+
+    let j = |subpath: &str| -> String { Path::new(&proj_path).join(subpath).to_string_lossy().to_string() };
+
+    match command {
+        "copy_file" => {
+            let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
+            let dest = parsed.get("destination").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::copy_file(j(source), j(dest))) {
+                Ok(()) => ok(json!({ "ok": true })),
+                Err(e) => err(500, e),
+            }
+        }
+        "copy_directory" => {
+            let source = parsed.get("source").and_then(Value::as_str).unwrap_or("");
+            let dest = parsed.get("destination").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::copy_directory(j(source), j(dest))) {
+                Ok(copied) => ok(json!({ "ok": true, "copied": copied })),
+                Err(e) => err(500, e),
+            }
+        }
+        "delete_file" => {
+            let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::delete_file(j(path))) {
+                Ok(()) => ok(json!({ "ok": true })),
+                Err(e) => err(500, e),
+            }
+        }
+        "create_directory" => {
+            let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::create_directory(j(path))) {
+                Ok(()) => ok(json!({ "ok": true })),
+                Err(e) => err(500, e),
+            }
+        }
+        "preprocess_file" => {
+            let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::preprocess_file(j(path))) {
+                Ok(result) => ok(json!({ "ok": true, "result": result })),
+                Err(e) => err(500, e),
+            }
+        }
+        "file_exists" => {
+            let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::file_exists(j(path))) {
+                Ok(exists) => ok(json!({ "ok": true, "exists": exists })),
+                Err(e) => err(500, e),
+            }
+        }
+        "get_file_size" => {
+            let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::get_file_size(j(path))) {
+                Ok(size) => ok(json!({ "ok": true, "size": size })),
+                Err(e) => err(500, e),
+            }
+        }
+        "get_file_modified_time" => {
+            let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::get_file_modified_time(j(path))) {
+                Ok(mtime) => ok(json!({ "ok": true, "mtime": mtime })),
+                Err(e) => err(500, e),
+            }
+        }
+        "get_file_md5" => {
+            let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::get_file_md5(j(path))) {
+                Ok(md5) => ok(json!({ "ok": true, "md5": md5 })),
+                Err(e) => err(500, e),
+            }
+        }
+        "read_file_as_base64" => {
+            let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::read_file_as_base64(j(path))) {
+                Ok(data) => ok(json!({ "ok": true, "data": data })),
+                Err(e) => err(500, e),
+            }
+        }
+        "write_file_base64" => {
+            let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+            let base64 = parsed.get("base64").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::write_file_base64(j(path), base64.to_string())) {
+                Ok(()) => ok(json!({ "ok": true })),
+                Err(e) => err(500, e),
+            }
+        }
+        "write_file_atomic" => {
+            let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+            let contents = parsed.get("contents").and_then(Value::as_str).unwrap_or("");
+            match crate::async_runtime::block_on(crate::commands::fs::write_file_atomic(j(path), contents.to_string())) {
+                Ok(()) => ok(json!({ "ok": true })),
+                Err(e) => err(500, e),
+            }
+        }
+        "read_file" => {
+            let path = parsed.get("path").and_then(Value::as_str).unwrap_or("");
+            let extract_images = parsed.get("extractImages").and_then(Value::as_bool).unwrap_or(true);
+            match crate::async_runtime::block_on(crate::commands::fs::read_file(j(path), Some(extract_images))) {
+                Ok(content) => ok(json!({ "ok": true, "content": content })),
+                Err(e) => err(500, e),
+            }
+        }
+        _ => err(501, format!("Command not implemented: {command}")),
+    }
+}
+
+
 
 fn resolve_project(app: &ServerAppHandle, project_id: &str) -> Result<ProjectEntry, String> {
     let project_id = percent_decode(project_id);

@@ -15,7 +15,19 @@ export default defineConfig(async () => ({
   plugins: [react(), tailwindcss()],
 
   resolve: {
-    alias: { "@": path.resolve(__dirname, "./src") },
+    alias: {
+      "@": path.resolve(__dirname, "./src"),
+      // ── Tauri → fetch shim (headless mode) ──────────────────
+      "@tauri-apps/api/core": path.resolve(__dirname, "src/lib/tauri-api-shim.ts"),
+      "@tauri-apps/api/event": path.resolve(__dirname, "src/lib/tauri-api-shim.ts"),
+      "@tauri-apps/api/window": path.resolve(__dirname, "src/lib/tauri-api-shim.ts"),
+      "@tauri-apps/plugin-dialog": path.resolve(__dirname, "src/lib/tauri-api-shim.ts"),
+      "@tauri-apps/plugin-opener": path.resolve(__dirname, "src/lib/tauri-api-shim.ts"),
+      "@tauri-apps/plugin-autostart": path.resolve(__dirname, "src/lib/tauri-api-shim.ts"),
+      "@tauri-apps/plugin-store": path.resolve(__dirname, "src/lib/tauri-api-shim.ts"),
+      "@tauri-apps/plugin-shell": path.resolve(__dirname, "src/lib/tauri-api-shim.ts"),
+      "@tauri-apps/plugin-http": path.resolve(__dirname, "src/lib/tauri-api-shim.ts"),
+    },
   },
 
   define: {
