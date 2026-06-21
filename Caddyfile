@@ -1,0 +1,42 @@
+# ─────────────────────────────────────────────────────────────
+# Caddy reverse proxy for llm-wiki
+# ─────────────────────────────────────────────────────────────
+#
+# Place this file at /etc/caddy/Caddyfile or mount as volume.
+# Caddy handles HTTPS automatically via Let's Encrypt.
+#
+# For local/dev use (no SSL), change the first line to:
+#   :80 {
+# ─────────────────────────────────────────────────────────────
+
+llmwiki.example.com {
+    # TLS automation (auto HTTPS)
+    tls admin@example.com
+
+    # Frontend — serve static files or proxy to container
+    handle_path /api/* {
+        reverse_proxy llm-wiki:19828
+    }
+
+    # All other requests → serve the Vite-built SPA
+    root * /srv/llmwiki
+    file_server
+
+    # SPA fallback — return index.html for client-side routing
+    try_files {path} /index.html
+
+    # Security headers
+    header {
+        -Server
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+        X-XSS-Protection "1; mode=block"
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    }
+
+    # Rate limiting (optional)
+    rate_per_second 100
+
+    # Compression
+    encode gzip zstd
+}

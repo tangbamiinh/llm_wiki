@@ -582,35 +582,13 @@ export async function openShell(_path: string | Record<string, unknown>): Promis
  */
 export const fetch: typeof globalThis.fetch = globalThis.fetch.bind(globalThis)
 
-/* ────────────────────────── Re-exports / barrel ───────────────────────── */
-
-// All exports grouped by the original package for clarity. The
-// import-site determines which "package" it gets based on the Vite
-// alias, but all exports are always available from this file.
-
-// @tauri-apps/api/core
-export { invoke, convertFileSrc }
-
-// @tauri-apps/api/event
-export { listen, type UnlistenFn }
-
-// @tauri-apps/api/window
-export { getCurrentWindow, type Theme as WindowTheme }
-
-// @tauri-apps/plugin-dialog
-export { open, message, ask }
-
-// @tauri-apps/plugin-opener
-export { openUrl }
+/* ────────────────────────── Aliases (only) ────────────────────────── */
 
 // @tauri-apps/plugin-autostart
 export { enable as enableAutostart, disable as disableAutostart, isEnabled as isAutostartEnabled }
 
-// @tauri-apps/plugin-store
-export { load }
-
-// @tauri-apps/plugin-shell
-export { openShell }
+// @tauri-apps/api/window
+export { type Theme as WindowTheme }
 
 // @tauri-apps/plugin-http
 export { fetch as httpFetch }

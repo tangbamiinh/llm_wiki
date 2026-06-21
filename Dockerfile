@@ -38,7 +38,7 @@ RUN npm run build
 FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
+    ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* && \
     groupadd -r llmwiki && useradd -r -g llmwiki -s /sbin/nologin llmwiki
 
